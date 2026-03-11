@@ -7,22 +7,35 @@ type Todo = {
   id: string;
   title: string;
   completed: boolean;
+  user_id: string;
   created_at?: string;
 };
+
+type AuthMode = "login" | "signup";
 
 export default function Home() {
   const [task, setTask] = useState("");
   const [todos, setTodos] = useState<Todo[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchTodos = async () => {
+  const [userId, setUserId] = useState<string | null>(null);
+
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [message, setMessage] = useState("");
+
+  const fetchTodos = async (currentUserId: string) => {
     const { data, error } = await supabase
       .from("todos")
       .select("*")
+      .eq("user_id", currentUserId)
       .order("created_at", { ascending: false });
 
     if (error) {
       console.error("Error fetching todos:", error.message);
+      setLoading(false);
       return;
     }
 
@@ -30,19 +43,99 @@ export default function Home() {
     setLoading(false);
   };
 
+  const checkUser = async () => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (session?.user) {
+      setUserId(session.user.id);
+      fetchTodos(session.user.id);
+    } else {
+      setUserId(null);
+      setTodos([]);
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    fetchTodos();
+    checkUser();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        setUserId(session.user.id);
+        fetchTodos(session.user.id);
+      } else {
+        setUserId(null);
+        setTodos([]);
+        setLoading(false);
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
   }, []);
+
+  const handleAuth = async () => {
+    setMessage("");
+    setAuthLoading(true);
+
+    if (!email.trim() || !password.trim()) {
+      setMessage("Email and password are required.");
+      setAuthLoading(false);
+      return;
+    }
+
+    if (authMode === "signup") {
+      const { error } = await supabase.auth.signUp({
+        email,
+        password,
+      });
+
+      if (error) {
+        setMessage(error.message);
+        setAuthLoading(false);
+        return;
+      }
+
+      setMessage("Signup successful. You can now log in.");
+      setAuthLoading(false);
+      return;
+    }
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (error) {
+      setMessage(error.message);
+      setAuthLoading(false);
+      return;
+    }
+
+    setMessage("Login successful.");
+    setAuthLoading(false);
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setMessage("Logged out.");
+  };
 
   const addTodo = async () => {
     const trimmedTask = task.trim();
 
-    if (!trimmedTask) return;
+    if (!trimmedTask || !userId) return;
 
-    const newTodo: Todo = {
+    const newTodo = {
       id: crypto.randomUUID(),
       title: trimmedTask,
       completed: false,
+      user_id: userId,
     };
 
     const { error } = await supabase.from("todos").insert([newTodo]);
@@ -53,32 +146,41 @@ export default function Home() {
     }
 
     setTask("");
-    fetchTodos();
+    fetchTodos(userId);
   };
 
   const toggleTodo = async (id: string, completed: boolean) => {
+    if (!userId) return;
+
     const { error } = await supabase
       .from("todos")
       .update({ completed: !completed })
-      .eq("id", id);
+      .eq("id", id)
+      .eq("user_id", userId);
 
     if (error) {
       console.error("Error updating todo:", error.message);
       return;
     }
 
-    fetchTodos();
+    fetchTodos(userId);
   };
 
   const deleteTodo = async (id: string) => {
-    const { error } = await supabase.from("todos").delete().eq("id", id);
+    if (!userId) return;
+
+    const { error } = await supabase
+      .from("todos")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", userId);
 
     if (error) {
       console.error("Error deleting todo:", error.message);
       return;
     }
 
-    fetchTodos();
+    fetchTodos(userId);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -87,12 +189,97 @@ export default function Home() {
     }
   };
 
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-gray-100 px-4 py-10">
+        <div className="mx-auto max-w-2xl rounded-2xl bg-white p-6 shadow-lg">
+          <p className="text-center text-gray-500">Loading...</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!userId) {
+    return (
+      <main className="min-h-screen bg-gray-100 px-4 py-10">
+        <div className="mx-auto max-w-md rounded-2xl bg-white p-6 shadow-lg">
+          <h1 className="mb-6 text-center text-3xl font-bold text-gray-800">
+            Todo App Auth
+          </h1>
+
+          <div className="mb-4 flex rounded-xl bg-gray-100 p-1">
+            <button
+              onClick={() => setAuthMode("login")}
+              className={`flex-1 rounded-xl px-4 py-2 font-medium ${
+                authMode === "login"
+                  ? "bg-blue-600 text-white"
+                  : "text-gray-700"
+              }`}
+            >
+              Login
+            </button>
+            <button
+              onClick={() => setAuthMode("signup")}
+              className={`flex-1 rounded-xl px-4 py-2 font-medium ${
+                authMode === "signup"
+                  ? "bg-blue-600 text-white"
+                  : "text-gray-700"
+              }`}
+            >
+              Sign Up
+            </button>
+          </div>
+
+          <div className="space-y-4">
+            <input
+              type="email"
+              placeholder="Enter your email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full rounded-xl border border-gray-300 px-4 py-3 text-gray-800 outline-none focus:border-blue-500"
+            />
+
+            <input
+              type="password"
+              placeholder="Enter your password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full rounded-xl border border-gray-300 px-4 py-3 text-gray-800 outline-none focus:border-blue-500"
+            />
+
+            <button
+              onClick={handleAuth}
+              disabled={authLoading}
+              className="w-full rounded-xl bg-blue-600 px-5 py-3 font-semibold text-white transition hover:bg-blue-700 disabled:opacity-50"
+            >
+              {authLoading
+                ? "Please wait..."
+                : authMode === "login"
+                ? "Login"
+                : "Create Account"}
+            </button>
+
+            {message && (
+              <p className="text-center text-sm text-gray-600">{message}</p>
+            )}
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-gray-100 px-4 py-10">
       <div className="mx-auto max-w-2xl rounded-2xl bg-white p-6 shadow-lg">
-        <h1 className="mb-6 text-center text-3xl font-bold text-gray-800">
-          Todo List App
-        </h1>
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <h1 className="text-3xl font-bold text-gray-800">Todo List App</h1>
+          <button
+            onClick={handleLogout}
+            className="rounded-xl bg-gray-800 px-4 py-2 font-medium text-white transition hover:bg-black"
+          >
+            Logout
+          </button>
+        </div>
 
         <div className="mb-6 flex gap-3">
           <input
@@ -111,9 +298,7 @@ export default function Home() {
           </button>
         </div>
 
-        {loading ? (
-          <p className="text-center text-gray-500">Loading tasks...</p>
-        ) : todos.length === 0 ? (
+        {todos.length === 0 ? (
           <p className="text-center text-gray-500">No tasks yet.</p>
         ) : (
           <ul className="space-y-3">
