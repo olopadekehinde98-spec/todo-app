@@ -1,33 +1,40 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { supabase } from "../lib/supabase";
 
 type Todo = {
   id: string;
   title: string;
   completed: boolean;
+  created_at?: string;
 };
 
 export default function Home() {
   const [task, setTask] = useState("");
   const [todos, setTodos] = useState<Todo[]>([]);
-  const [mounted, setMounted] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const fetchTodos = async () => {
+    const { data, error } = await supabase
+      .from("todos")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      console.error("Error fetching todos:", error.message);
+      return;
+    }
+
+    setTodos(data || []);
+    setLoading(false);
+  };
 
   useEffect(() => {
-    const savedTodos = localStorage.getItem("todos");
-    if (savedTodos) {
-      setTodos(JSON.parse(savedTodos));
-    }
-    setMounted(true);
+    fetchTodos();
   }, []);
 
-  useEffect(() => {
-    if (mounted) {
-      localStorage.setItem("todos", JSON.stringify(todos));
-    }
-  }, [todos, mounted]);
-
-  const addTodo = () => {
+  const addTodo = async () => {
     const trimmedTask = task.trim();
 
     if (!trimmedTask) return;
@@ -38,20 +45,40 @@ export default function Home() {
       completed: false,
     };
 
-    setTodos((prevTodos) => [newTodo, ...prevTodos]);
+    const { error } = await supabase.from("todos").insert([newTodo]);
+
+    if (error) {
+      console.error("Error adding todo:", error.message);
+      return;
+    }
+
     setTask("");
+    fetchTodos();
   };
 
-  const toggleTodo = (id: string) => {
-    setTodos((prevTodos) =>
-      prevTodos.map((todo) =>
-        todo.id === id ? { ...todo, completed: !todo.completed } : todo
-      )
-    );
+  const toggleTodo = async (id: string, completed: boolean) => {
+    const { error } = await supabase
+      .from("todos")
+      .update({ completed: !completed })
+      .eq("id", id);
+
+    if (error) {
+      console.error("Error updating todo:", error.message);
+      return;
+    }
+
+    fetchTodos();
   };
 
-  const deleteTodo = (id: string) => {
-    setTodos((prevTodos) => prevTodos.filter((todo) => todo.id !== id));
+  const deleteTodo = async (id: string) => {
+    const { error } = await supabase.from("todos").delete().eq("id", id);
+
+    if (error) {
+      console.error("Error deleting todo:", error.message);
+      return;
+    }
+
+    fetchTodos();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -84,7 +111,9 @@ export default function Home() {
           </button>
         </div>
 
-        {todos.length === 0 ? (
+        {loading ? (
+          <p className="text-center text-gray-500">Loading tasks...</p>
+        ) : todos.length === 0 ? (
           <p className="text-center text-gray-500">No tasks yet.</p>
         ) : (
           <ul className="space-y-3">
@@ -97,7 +126,7 @@ export default function Home() {
                   <input
                     type="checkbox"
                     checked={todo.completed}
-                    onChange={() => toggleTodo(todo.id)}
+                    onChange={() => toggleTodo(todo.id, todo.completed)}
                     className="h-5 w-5 cursor-pointer"
                   />
                   <span
